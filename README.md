@@ -139,8 +139,8 @@ Obsidian Prism 提供 **「免环境图形安装包」** 与 **「源码部署�
 
 ### 方式二：源码部署为 Antigravity 原生插件（推荐开发者，支持面板内一键拉取 Git 更新）
 ```bash
-git clone https://github.com/RMvdesi/obsidian-prism.git
-cd obsidian-prism
+git clone https://github.com/CsOH-Lawrence/obsidian-prism-hud.git
+cd obsidian-prism-hud
 
 # 部署至 ~/.gemini/config/plugins/obsidian-prism 并立即连接当前窗口
 npm run install:plugin
@@ -150,8 +150,8 @@ npm run install:plugin
 ### AI 助手代装标准流程 & 思考翻译排查清单
 如果你使用 AI 助手（Claude Code、Cursor、Antigravity Agent 等）协助从源码安装，请**严格执行以下标准命令**完成部署与验收：
 ```bash
-git clone https://github.com/RMvdesi/obsidian-prism.git
-cd obsidian-prism
+git clone https://github.com/CsOH-Lawrence/obsidian-prism-hud.git
+cd obsidian-prism-hud
 
 # 1. 必须执行完整本地插件部署（同步全部模块并启动后台常驻守护进程）
 npm run install:plugin
