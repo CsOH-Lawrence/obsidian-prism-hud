@@ -104,7 +104,7 @@
 
   const KIND_NAME = { gemini: 'Gemini', 'gemini-argon': 'Gemini Argon', claude: 'Claude / GPT' };
   // 中文界面下折叠态的组昵称
-  const KIND_NICK_ZH = { gemini: '哈吉米', 'gemini-argon': '哈吉米 Ar', claude: '克劳德' };
+  const KIND_NICK_ZH = { gemini: '哈吉米', 'gemini-argon': '哈吉米', claude: '克劳德' };
   const KIND_ORDER = { gemini: 0, 'gemini-argon': 1, claude: 2, other: 3 };
 
   // 与 Prism ui-runtime.getLang 保持一致：配置的具体语言 > 系统语言（navigator）> en；不读宿主 <html lang>（Antigravity 恒为 en）
