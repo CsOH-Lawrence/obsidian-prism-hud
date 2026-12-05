@@ -1,0 +1,236 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+const HUD_REL = 'vendor/quota-hud/quota-hud.js';
+
+// ── 极简 DOM：仅覆盖 quota-hud.js 用到的 API ──
+function createFakeDom() {
+  const byId = new Map();
+  class Node {
+    constructor(tag) {
+      this.tagName = String(tag).toUpperCase();
+      this.children = [];
+      this.parentNode = null;
+      this.attributes = new Map();
+      this.listeners = new Map();
+      this._text = '';
+      this.className = '';
+      const props = new Map();
+      this.style = { setProperty: (k, v) => props.set(k, String(v)), getPropertyValue: (k) => props.get(k) || '', removeProperty: (k) => props.delete(k) };
+      this.title = '';
+      this.type = '';
+    }
+    get id() { return this.attributes.get('id') || ''; }
+    set id(v) { this.setAttribute('id', v); }
+    get isConnected() { let n = this; while (n) { if (n === doc.documentElement) return true; n = n.parentNode; } return false; }
+    get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
+    set textContent(v) { this.children.forEach((c) => { c.parentNode = null; }); this.children = []; this._text = String(v); }
+    setAttribute(k, v) { this.attributes.set(k, String(v)); if (k === 'id') byId.set(String(v), this); }
+    getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
+    hasAttribute(k) { return this.attributes.has(k); }
+    removeAttribute(k) { this.attributes.delete(k); }
+    appendChild(c) { if (c.parentNode) c.remove(); c.parentNode = this; this.children.push(c); return c; }
+    append(...cs) { cs.forEach((c) => this.appendChild(c)); }
+    replaceChildren(...cs) { this.children.forEach((c) => { c.parentNode = null; }); this.children = []; this._text = ''; this.append(...cs); }
+    remove() { if (this.parentNode) { const p = this.parentNode; p.children = p.children.filter((c) => c !== this); this.parentNode = null; } }
+    addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, new Set()); this.listeners.get(t).add(fn); }
+    removeEventListener(t, fn) { this.listeners.get(t)?.delete(fn); }
+    dispatch(t, ev = {}) { for (const fn of [...(this.listeners.get(t) || [])]) fn({ target: this, stopPropagation() {}, preventDefault() {}, button: 0, clientY: 0, ...ev }); }
+    closest() { return null; }
+    getBoundingClientRect() { return { top: 100, left: 0, width: 212, height: 120 }; }
+    get offsetHeight() { return 120; }
+    querySelectorAll(sel) {
+      const cls = sel.replace(/^\./, '');
+      const out = [];
+      const walk = (n) => { for (const c of n.children) { if (String(c.className).split(/\s+/).includes(cls)) out.push(c); walk(c); } };
+      walk(this);
+      return out;
+    }
+  }
+  const doc = {
+    hidden: false,
+    listeners: new Map(),
+    createElement: (t) => new Node(t),
+    createElementNS: (_ns, t) => new Node(t),
+    getElementById: (id) => { const n = byId.get(id); return n && n.isConnected ? n : null; },
+    addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, new Set()); this.listeners.get(t).add(fn); },
+    removeEventListener(t, fn) { this.listeners.get(t)?.delete(fn); },
+  };
+  doc.documentElement = new Node('html');
+  doc.head = doc.documentElement.appendChild(new Node('head'));
+  doc.body = doc.documentElement.appendChild(new Node('body'));
+  return doc;
+}
+
+function createContext({ snapshot = null, storage = new Map() } = {}) {
+  const document = createFakeDom();
+  const timers = new Set();
+  const calls = [];
+  const win = {
+    document,
+    innerHeight: 900,
+    localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)) },
+    requestAnimationFrame: (fn) => { fn(); return 1; },
+    setTimeout: (fn, ms) => { const t = { fn, ms }; timers.add(t); return t; },
+    clearTimeout: (t) => timers.delete(t),
+    setInterval: (fn, ms) => { const t = { fn, ms, every: true }; timers.add(t); return t; },
+    clearInterval: (t) => timers.delete(t),
+    addEventListener() {},
+    removeEventListener() {},
+    navigator: { language: 'zh-CN' },
+    console,
+    JSON, Math, Date, Promise, Map, Set, Number, String, Array, Object, Boolean, Error, Symbol, Buffer,
+    agPulseHost: {
+      getMetrics: async (req) => { calls.push(req); return snapshot; },
+    },
+  };
+  win.window = win;
+  win.globalThis = win;
+  const ctx = vm.createContext(win);
+  return { ctx, win, document, timers, calls, storage };
+}
+
+const flush = async (ctx) => {
+  // 运行 setTimeout(0~1200ms) 的一次性定时器，并让 Promise 链跑完
+  for (let i = 0; i < 6; i += 1) {
+    for (const t of [...ctx.timers]) if (!t.every && t.ms <= 11000) { ctx.timers.delete(t); t.fn(); }
+    await new Promise((r) => setImmediate(r));
+  }
+};
+
+const SNAPSHOT = {
+  groups: [
+    { id: 'claude-pool', name: 'Claude', windows: { '5h': { remainingFraction: 0.12, resetAt: Date.now() + 2 * 3600e3 }, weekly: { remainingFraction: 0.66, resetAt: Date.now() + 3 * 86400e3 } } },
+    { id: 'gemini-pool', name: 'Gemini', windows: { '5h': { remainingFraction: 0.82, resetAt: Date.now() + 3600e3 }, weekly: { remainingFraction: 0.4, resetAt: Date.now() + 5 * 86400e3 } } },
+  ],
+};
+
+function loadRuntime(env) {
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'usage-core.js'), 'utf8'), env.ctx);
+}
+
+test('quota-hud: renders four XP bars (2 pools × 5h/weekly) ordered Gemini→Claude with warn state, collapse persistence and clean destroy', async () => {
+  const env = createContext({ snapshot: SNAPSHOT });
+  env.document.documentElement.lang = 'en'; // Antigravity 宿主 <html lang> 恒为 en，不得据此判定界面语言
+  env.win.__agPrism = { getState: () => ({ cfg: { language: 'auto' } }) };
+  loadRuntime(env);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, HUD_REL), 'utf8'), env.ctx);
+  const hud = env.win.__agPrismQuotaHud;
+  assert.ok(hud && typeof hud.destroy === 'function', 'HUD api must be exposed');
+  const rootEl = env.document.getElementById('ag-prism-quota-hud');
+  assert.ok(rootEl, 'HUD root must mount into body');
+  assert.equal(rootEl.querySelectorAll('.agq-title')[0].textContent, '配额余量', 'language=auto must follow navigator (zh-CN), not host <html lang>');
+  assert.equal(rootEl.getAttribute('translate'), 'no');
+  assert.ok(env.document.getElementById('ag-prism-quota-hud-css'), 'HUD stylesheet must be injected');
+
+  await flush(env);
+  assert.equal(env.calls.length >= 1, true, 'must request metrics');
+  assert.equal(env.calls[0].quotaRefresh, true, 'first fetch should refresh quota once');
+
+  const rowsEls = rootEl.querySelectorAll('.agq-row');
+  assert.equal(rowsEls.length, 4, 'expected 4 bars');
+  const kinds = rowsEls.map((r) => r.getAttribute('data-kind'));
+  assert.deepEqual(kinds, ['gemini', 'gemini', 'claude', 'claude']);
+  const pcts = rootEl.querySelectorAll('.agq-pct').map((n) => n.textContent);
+  assert.deepEqual(pcts, ['82%', '40%', '12%', '66%']);
+  assert.equal(rowsEls[2].getAttribute('data-warn'), '2', '12% must be critical');
+  assert.equal(rowsEls[1].getAttribute('data-warn'), '0');
+  const lvs = rootEl.querySelectorAll('.agq-lv').map((n) => n.textContent);
+  assert.deepEqual(lvs, ['5H', '周', '5H', '周']);
+  const fill = rootEl.querySelectorAll('.agq-fill')[0];
+  assert.equal(fill.style.getPropertyValue('--p'), '0.8200');
+  assert.equal(rowsEls[0].getAttribute('role'), 'meter');
+  assert.equal(rowsEls[0].getAttribute('aria-valuenow'), '82');
+
+  // 分组昵称与竖管刻度说明（中文界面：哈吉米 / 克劳德）
+  const glabels = rootEl.querySelectorAll('.agq-glabel').map((n) => n.textContent);
+  assert.deepEqual(glabels, ['哈吉米', '克劳德']);
+  const groupsEls = rootEl.querySelectorAll('.agq-group');
+  assert.equal(groupsEls.length, 2);
+  assert.equal(groupsEls[0].querySelectorAll('.agq-row').length, 2, 'each pool group holds 5h + weekly tubes');
+  assert.deepEqual(rootEl.querySelectorAll('.agq-cap').map((n) => n.textContent), ['5H', '周', '5H', '周']);
+  const fill0 = rootEl.querySelectorAll('.agq-fill')[0];
+  assert.equal(fill0.querySelectorAll('agq-wave').length, 2, 'two flowing wave layers');
+  assert.equal(fill0.querySelectorAll('agq-bub').length, 3, 'three rising bubbles');
+
+  // 折叠并持久化
+  const foldBtn = rootEl.querySelectorAll('.agq-fold')[0];
+  foldBtn.dispatch('click');
+  assert.equal(rootEl.hasAttribute('data-collapsed'), true);
+  assert.equal(JSON.parse(env.storage.get('ag-prism:quotaHud.v1')).collapsed, true);
+
+  // 数值下降 → 填充立即更新
+  SNAPSHOT.groups[1].windows['5h'].remainingFraction = 0.5;
+  await hud.refresh();
+  assert.equal(rootEl.querySelectorAll('.agq-pct')[0].textContent, '50%');
+
+  hud.destroy();
+  assert.equal(env.document.getElementById('ag-prism-quota-hud'), null);
+  assert.equal(env.document.getElementById('ag-prism-quota-hud-css'), null);
+  assert.equal([...env.timers].filter((t) => t.every).length, 0, 'interval must be cleared');
+  assert.equal(env.win.__agPrismQuotaHud, undefined);
+});
+
+test('quota-hud: restores collapsed prefs, shows empty state without data, and re-evaluation hot-replaces the old instance', async () => {
+  const storage = new Map([['ag-prism:quotaHud.v1', JSON.stringify({ top: 55, collapsed: true })]]);
+  const env = createContext({ snapshot: { groups: [] }, storage });
+  env.win.navigator = { language: 'en-US' };
+  loadRuntime(env);
+  const src = fs.readFileSync(path.join(ROOT, HUD_REL), 'utf8');
+  vm.runInContext(src, env.ctx);
+  const first = env.win.__agPrismQuotaHud;
+  const rootEl = env.document.getElementById('ag-prism-quota-hud');
+  assert.equal(rootEl.querySelectorAll('.agq-title')[0].textContent, 'QUOTA', 'English system language keeps English labels');
+  assert.equal(rootEl.hasAttribute('data-collapsed'), true);
+  assert.equal(rootEl.style.getPropertyValue('--qh-top'), '55%');
+  await flush(env);
+  assert.equal(rootEl.querySelectorAll('.agq-row').length, 0);
+  assert.equal(rootEl.querySelectorAll('.agq-empty').length, 1);
+
+  vm.runInContext(src, env.ctx);
+  const second = env.win.__agPrismQuotaHud;
+  assert.notEqual(first, second);
+  assert.equal(first.getDebugState().destroyed, true, 'old instance must be destroyed on hot replace');
+  assert.equal(env.document.body.children.filter((c) => c.id === 'ag-prism-quota-hud').length, 1, 'exactly one HUD root');
+  second.destroy();
+});
+
+test('quota-hud: Channel 12 compiles the HUD into the minified expression, mounts it end-to-end, and every remove path tears it down', async () => {
+  const cdp = require(path.join(ROOT, 'cdp.js'));
+  const expr = cdp.buildHomeStudioChannelExpression({ homeLayout: 'studio' }, { noDiskCache: true });
+  assert.ok(expr.includes('__agPrismQuotaHud'), 'Channel 12 must embed quota HUD');
+  assert.doesNotThrow(() => new Function(expr));
+
+  const env = createContext({ snapshot: SNAPSHOT });
+  env.win.self = env.win; env.win.top = env.win;
+  env.win.location = { href: 'vscode-file://vscode-app/index.html' };
+  loadRuntime(env);
+  vm.runInContext(expr, env.ctx);
+  await flush(env);
+  const rootEl = env.document.getElementById('ag-prism-quota-hud');
+  assert.ok(rootEl, 'minified channel must mount HUD');
+  assert.equal(rootEl.querySelectorAll('.agq-row').length, 4);
+
+  const removeExpr = cdp.REMOVE_EXPRESSION;
+  assert.ok(removeExpr.includes('__agPrismQuotaHud') && removeExpr.includes('ag-prism-quota-hud'), 'REMOVE_EXPRESSION must destroy HUD');
+  const homeRemove = cdp.HOME_STUDIO_REMOVE_EXPRESSION;
+  if (typeof homeRemove === 'string') assert.ok(homeRemove.includes('__agPrismQuotaHud'), 'HOME_STUDIO_REMOVE_EXPRESSION must destroy HUD');
+  env.win.__agPrismQuotaHud.destroy();
+
+  assert.equal(cdp.RUNTIME_PARTS.some((p) => p.includes('quota-hud')), false, 'HUD must add 0 B to Channel 1');
+  const raw = fs.readFileSync(path.join(ROOT, HUD_REL));
+  assert.equal(raw[0] === 0xef && raw[1] === 0xbb, false, 'no BOM');
+  assert.equal(raw.includes(Buffer.from('\r\n')), false, 'LF only');
+  assert.equal(raw.toString('utf8').includes('innerHTML'), false, 'no innerHTML');
+  const src = raw.toString('utf8');
+  assert.equal(/animation:[^;]*agq-shine/.test(src) || src.includes('background-position:120%'), false, 'shine must not animate background-position (repaint jank)');
+  assert.ok(src.includes('@keyframes agq-sweep{0%{transform:translate3d('), 'shine must animate transform only');
+  assert.ok(src.includes('[data-collapsed] .agq-bar::after{content:') && src.includes('@keyframes agq-sweep-v{0%{transform:translate3d('), 'collapsed glass tubes must keep a transform-only shine sweep');
+  assert.ok(!/@keyframes agq-pulse\{[^}]*filter/.test(src), 'warn pulse must not animate filter');
+});

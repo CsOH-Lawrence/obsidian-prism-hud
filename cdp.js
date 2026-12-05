@@ -1,5 +1,6 @@
 // Chrome DevTools Protocol (CDP) & zero-dependency bundle compiler for Obsidian Prism (obsidian-prism).
 // Node >= 22: uses built-in fetch and WebSocket (zero external dependencies).
+// Modified (2026-12-05): wired vendor/quota-hud/quota-hud.js (right-side quota XP-bar HUD) into Channel 12 and cleanup expressions.
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -11923,21 +11924,28 @@ function readCompiledHomeStudioAssets(opts = null) {
   if (!fs.existsSync(studioPath)) {
     return { sig: '', minRuntime: '', codeHash: '' };
   }
-  const sig = getFileSig(studioPath);
+  // 右侧配额经验条 HUD（vendor/quota-hud/quota-hud.js）随第十二通道一并编译注入，缺失时自动降级为仅 Studio 面板
+  const hudPath = path.join(__dirname, 'vendor', 'quota-hud', 'quota-hud.js');
+  const hasHud = fs.existsSync(hudPath);
+  const sig = hasHud ? `${getFileSig(studioPath)}|${getFileSig(hudPath)}` : getFileSig(studioPath);
   const cachePath = resolveBundleCachePathOption(opts);
   if (!cachePath && _homeStudioChannelCache.sig === sig && _homeStudioChannelCache.codeHash) {
     return _homeStudioChannelCache;
   }
   const buf = fs.readFileSync(studioPath);
+  const hudBuf = hasHud ? fs.readFileSync(hudPath) : null;
+  const fileEntries = [{ rel: 'home-studio-panel.js', content: buf }];
+  if (hudBuf) fileEntries.push({ rel: 'vendor/quota-hud/quota-hud.js', content: hudBuf });
   return resolveChannelAssetsWithDiskCache({
     channelName: 'homeStudio',
     memCache: _homeStudioChannelCache,
     setMemCache: (v) => { _homeStudioChannelCache = v; },
     sig,
-    fileEntries: [{ rel: 'home-studio-panel.js', content: buf }],
+    fileEntries,
     opts,
     compileFn: () => {
-      const minRuntime = minifySingleSource(minifyEmbeddedCssTemplate(buf.toString('utf8')));
+      const minStudio = minifySingleSource(minifyEmbeddedCssTemplate(buf.toString('utf8')));
+      const minRuntime = hudBuf ? `${minStudio};\n;${minifySingleSource(hudBuf.toString('utf8'))}` : minStudio;
       const codeHash = computeHash(minRuntime);
       return { minRuntime, codeHash };
     },
@@ -11956,6 +11964,8 @@ function readCompiledHomeStudioAssets(opts = null) {
 }
 
 const HOME_STUDIO_REMOVE_EXPRESSION = `(() => {
+  try { (window.__agPrismQuotaHud || globalThis.__agPrismQuotaHud)?.destroy?.(); } catch {}
+  try { document.getElementById?.('ag-prism-quota-hud')?.remove?.(); document.getElementById?.('ag-prism-quota-hud-css')?.remove?.(); } catch {}
   try { (window.__agPrism || window.__agClaudeStyle)?.detachHomeStudio?.(); } catch {}
   try { document.getElementById?.('ag-prism-studio-v101-css')?.remove?.(); } catch {}
   try { document.querySelectorAll?.('.ag-cs-home-panel-seat, .ag-cs-home-panel')?.forEach?.((n) => n.remove()); } catch {}
@@ -12010,6 +12020,7 @@ function buildHomeStudioChannelExpression(config = null, opts = null) {
     try {
       const liveCfg = (window.__agPrism || window.__agClaudeStyle)?.getState?.()?.cfg;
       if (liveCfg && typeof liveCfg === 'object' && (liveCfg.homeLayout || liveCfg.homeMode || 'studio') !== 'studio') {
+        try { (window.__agPrismQuotaHud || globalThis.__agPrismQuotaHud)?.destroy?.(); } catch {}
         try { (window.__agPrism || window.__agClaudeStyle)?.detachHomeStudio?.(); } catch {}
         try { document.getElementById?.('ag-prism-studio-v101-css')?.remove?.(); } catch {}
         try { document.querySelectorAll?.('.ag-cs-home-panel-seat, .ag-cs-home-panel')?.forEach?.((n) => n.remove()); } catch {}
@@ -12059,6 +12070,8 @@ const REMOVE_EXPRESSION = `(() => {
     });
   } catch (e) {}
   try { (window.__agPrismWallpaper || globalThis.__agPrismWallpaper)?.destroy?.(); } catch (e) {}
+  try { (window.__agPrismQuotaHud || globalThis.__agPrismQuotaHud)?.destroy?.(); } catch (e) {}
+  try { document.getElementById?.('ag-prism-quota-hud')?.remove?.(); document.getElementById?.('ag-prism-quota-hud-css')?.remove?.(); } catch (e) {}
   try { (window.__agPrismSuggester || globalThis.__agPrismSuggester)?.destroy?.(); } catch (e) {}
   try { document.querySelector?.('[data-testid="prism-suggester-slot"]')?.__agPrismSgUiHandle?.destroy?.(); } catch (e) {}
   try { window.__agPrismInlineDiff?.destroy?.(); } catch (e) {}

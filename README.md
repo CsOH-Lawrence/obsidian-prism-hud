@@ -29,6 +29,11 @@
 
 </div>
 
+> **衍生修改声明 (Derivative Modification Notice)**
+>
+> Built upon [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) by [@RMvdesi](https://github.com/RMvdesi), licensed under [GPL-3.0](./LICENSE). Upstream component notices are preserved in [`NOTICE`](./NOTICE) and [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).
+> **Modified (2026-12-05)**: Added a right-side floating Quota XP-Bar & liquid-glass HUD (`vendor/quota-hud/quota-hud.js`) wired into Channel 12 (`cdp.js`) with unit tests (`test/quota-hud.test.mjs`). This is an unofficial fork/derivative, not an official release by RMvdesi.
+
 > **非官方社区项目与商标免责声明 (Non-Affiliation Disclaimer)**
 >
 > **Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.**
