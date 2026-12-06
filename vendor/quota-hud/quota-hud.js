@@ -184,17 +184,16 @@
 
     const usageCore = () => G.__agCsUsageCore || win.__agCsUsageCore || null;
 
-    // ── DOM ──
-    let styleEl = document.getElementById(STYLE_ID);
+    // ── DOM（document-start 时 head/documentElement 可能尚为 null，延后至 ensureMounted 再挂载） ──
+    let styleEl = document.getElementById?.(STYLE_ID) || null;
     if (!styleEl) {
       styleEl = el('style');
       styleEl.id = STYLE_ID;
       styleEl.setAttribute('data-ag-owned', '1');
-      (document.head || document.documentElement).appendChild(styleEl);
     }
     styleEl.textContent = CSS;
 
-    document.getElementById(ROOT_ID)?.remove();
+    document.getElementById?.(ROOT_ID)?.remove?.();
     const rootEl = el('div');
     rootEl.id = ROOT_ID;
     for (const [k, v] of [['translate', 'no'], ['data-ag-no-i18n', ''], ['data-ag-owned', '1'], ['data-no-translate', 'true'], ['role', 'complementary']]) rootEl.setAttribute(k, v);
@@ -215,7 +214,8 @@
     const mountTarget = () => document.body || document.documentElement;
     const ensureMounted = () => {
       if (destroyed) return;
-      if (!styleEl.isConnected) (document.head || document.documentElement).appendChild(styleEl);
+      const headOrRoot = document.head || document.documentElement;
+      if (!styleEl.isConnected && headOrRoot) headOrRoot.appendChild(styleEl);
       if (!rootEl.isConnected) mountTarget()?.appendChild(rootEl);
     };
 

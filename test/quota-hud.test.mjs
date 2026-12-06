@@ -234,3 +234,34 @@ test('quota-hud: Channel 12 compiles the HUD into the minified expression, mount
   assert.ok(src.includes('[data-collapsed] .agq-bar::after{content:') && src.includes('@keyframes agq-sweep-v{0%{transform:translate3d('), 'collapsed glass tubes must keep a transform-only shine sweep');
   assert.ok(!/@keyframes agq-pulse\{[^}]*filter/.test(src), 'warn pulse must not animate filter');
 });
+
+test('quota-hud: survives document-start when head/body/documentElement are null and mounts on DOMContentLoaded', async () => {
+  const cdp = require(path.join(ROOT, 'cdp.js'));
+  const expr = cdp.buildHomeStudioChannelExpression({ homeLayout: 'studio' }, { noDiskCache: true });
+  const env = createContext({ snapshot: SNAPSHOT });
+  env.win.self = env.win; env.win.top = env.win;
+  env.win.location = { href: 'vscode-file://vscode-app/index.html' };
+  const realHtml = env.document.documentElement;
+  const realHead = env.document.head;
+  const realBody = env.document.body;
+  // 模拟 Page.addScriptToEvaluateOnNewDocument 在 document-start 执行时的空 DOM 状态
+  env.document.documentElement = null;
+  env.document.head = null;
+  env.document.body = null;
+  loadRuntime(env);
+  vm.runInContext(expr, env.ctx);
+  assert.ok(env.win.__agPrismQuotaHud, 'HUD controller must initialize even at document-start');
+
+  // 恢复 DOM 并触发 DOMContentLoaded
+  env.document.documentElement = realHtml;
+  env.document.head = realHead;
+  env.document.body = realBody;
+  for (const fn of [...(env.document.listeners.get('DOMContentLoaded') || [])]) fn();
+  await flush(env);
+
+  const rootEl = env.document.getElementById('ag-prism-quota-hud');
+  assert.ok(rootEl && rootEl.isConnected, 'HUD must mount onto body after DOMContentLoaded');
+  assert.ok(env.document.getElementById('ag-prism-quota-hud-css')?.isConnected, 'HUD CSS must mount onto head after DOMContentLoaded');
+  assert.equal(rootEl.querySelectorAll('.agq-row').length, 4);
+  env.win.__agPrismQuotaHud.destroy();
+});
