@@ -294,3 +294,62 @@ test('quota-hud: deduplicates identical 5h Gemini/Argon/Neon fallback pools when
   assert.deepEqual(rootEl.querySelectorAll('.agq-pct').map((n) => n.textContent), ['98%', '100%']);
   env.win.__agPrismQuotaHud.destroy();
 });
+
+test('quota-hud: renderer-rpc-adapter reads modelQuotaApi.queries when activeLs.retrieveUserQuotaSummary is removed and classifies Gemini Models cleanly', async () => {
+  const { buildRendererRpcExpression, normalizeRendererQuotaSummary } = await import('../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs');
+  const { quotaMetrics } = await import('../vendor/pulse-dashboard/sidecars/panel/metrics.mjs');
+  const expr = buildRendererRpcExpression('RetrieveUserQuotaSummary', {});
+  const fakeWin = {
+    __agPrismLsRef: { getUserStatus: async () => ({}), getCascadeTrajectory: async () => ({}) },
+    __agPrismStoreRef: {
+      getState: () => ({
+        modelQuotaApi: {
+          queries: {
+            all: {
+              status: 'fulfilled',
+              data: {
+                groups: [
+                  {
+                    displayName: 'Gemini Models',
+                    description: 'Models within this group: Gemini 4 Neon, Orchestrator (Argon)',
+                    buckets: [
+                      { bucketId: 'gemini-weekly', window: 'weekly', remaining: { case: 'remainingFraction', value: 0.32 }, disabled: false, resetTime: { seconds: '1797124659', nanos: 0 } },
+                      { bucketId: 'gemini-5h', window: '5h', remaining: { case: 'remainingFraction', value: 0.97 }, disabled: false, resetTime: { seconds: '1796832862', nanos: 0 } },
+                    ],
+                  },
+                  {
+                    displayName: 'Claude and GPT models',
+                    buckets: [
+                      { bucketId: '3p-weekly', window: 'weekly', remaining: { case: 'remainingFraction', value: 0 }, disabled: false, resetTime: { seconds: '1796923907', nanos: 0 } },
+                      { bucketId: '3p-5h', window: '5h', remaining: { case: 'remainingFraction', value: 1 }, disabled: true },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    },
+  };
+  fakeWin.window = fakeWin;
+  fakeWin.globalThis = fakeWin;
+  const res = await vm.runInNewContext(expr, fakeWin);
+  assert.equal(res.ok, true);
+  const normalized = normalizeRendererQuotaSummary(res.data);
+  const groups = quotaMetrics(normalized.response);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].windows.weekly.remaining, 0.32);
+  assert.equal(groups[0].windows['5h'].remaining, 0.97);
+  assert.equal(groups[1].windows.weekly.remaining, 0);
+
+  const env = createContext({ snapshot: { groups } });
+  loadRuntime(env);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, HUD_REL), 'utf8'), env.ctx);
+  await flush(env);
+  const rootEl = env.document.getElementById('ag-prism-quota-hud');
+  assert.deepEqual(rootEl.querySelectorAll('.agq-name').map((n) => n.textContent), ['Gemini', 'Gemini', 'Claude / GPT']);
+  assert.deepEqual(rootEl.querySelectorAll('.agq-lv').map((n) => n.textContent), ['5H', '周', '周']);
+  assert.deepEqual(rootEl.querySelectorAll('.agq-pct').map((n) => n.textContent), ['97%', '32%', '0%']);
+  env.win.__agPrismQuotaHud.destroy();
+});

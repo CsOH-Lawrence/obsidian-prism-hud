@@ -678,12 +678,11 @@ export function buildRendererRpcExpression(method, body = {}) {
       } catch {}
       return null;
     };
-    const findReduxSummaries = () => {
+    const findReduxStore = (accept) => {
       try {
         const cached = readCachedRef('__agPrismStoreRef');
-        const cachedSums = extractReduxSums(cached);
-        if (cachedSums) return cachedSums;
-        if (g && g.__agPrismStoreRef) clearCachedRef('__agPrismStoreRef');
+        if (cached && typeof cached.getState === 'function' && (!accept || accept(cached))) return cached;
+        if (g && g.__agPrismStoreRef && !accept) clearCachedRef('__agPrismStoreRef');
       } catch {}
       try {
         if (typeof document === 'undefined' || !document || typeof document.querySelectorAll !== 'function') return null;
@@ -693,25 +692,31 @@ export function buildRendererRpcExpression(method, body = {}) {
           const fk = el && Object.keys(el).find((k) => k.startsWith('__reactFiber$'));
           for (let f = fk && el[fk], depth = 0; f && depth < 60; f = f.return, depth += 1) {
             const mp = f.memoizedProps;
-            if (mp && mp.store && typeof mp.store.getState === 'function') {
-              const sums = extractReduxSums(mp.store);
-              if (sums) {
-                saveCachedStore(mp.store);
-                return sums;
-              }
+            if (mp && mp.store && typeof mp.store.getState === 'function' && (!accept || accept(mp.store))) {
+              saveCachedStore(mp.store);
+              return mp.store;
             }
             for (let d = f.dependencies && f.dependencies.firstContext; d; d = d.next) {
               const v = d.memoizedValue;
-              if (v && v.store && typeof v.store.getState === 'function') {
-                const sums = extractReduxSums(v.store);
-                if (sums) {
-                  saveCachedStore(v.store);
-                  return sums;
-                }
+              if (v && v.store && typeof v.store.getState === 'function' && (!accept || accept(v.store))) {
+                saveCachedStore(v.store);
+                return v.store;
               }
             }
           }
         }
+      } catch {}
+      return null;
+    };
+    const findReduxSummaries = () => {
+      try {
+        let out = null;
+        findReduxStore((st) => {
+          const sums = extractReduxSums(st);
+          if (sums) { out = sums; return true; }
+          return false;
+        });
+        return out;
       } catch {}
       return null;
     };
@@ -1130,8 +1135,21 @@ export function buildRendererRpcExpression(method, body = {}) {
         };
       }
       if (params.method === 'RetrieveUserQuotaSummary') {
-        const r = await activeLs.retrieveUserQuotaSummary(params.forceRefresh ? { forceRefresh: true } : {});
-        const root = (r && r.response) || r || {};
+        let r = null;
+        if (typeof activeLs.retrieveUserQuotaSummary === 'function') {
+          try { r = await activeLs.retrieveUserQuotaSummary(params.forceRefresh ? { forceRefresh: true } : {}); } catch {}
+        }
+        let root = (r && r.response) || r || {};
+        if (!Array.isArray(root.groups) || root.groups.length === 0) {
+          // 新版客户端移除了 activeLs.retrieveUserQuotaSummary，改由 Redux modelQuotaApi.queries 提供
+          const st = findReduxStore((s) => Boolean(s && typeof s.getState === 'function' && s.getState()?.modelQuotaApi?.queries));
+          const queries = st && typeof st.getState === 'function' ? st.getState()?.modelQuotaApi?.queries : null;
+          if (queries && typeof queries === 'object') {
+            const hit = (queries.all && Array.isArray(queries.all?.data?.groups) && queries.all.data)
+              || Object.values(queries).find((q) => q && Array.isArray(q?.data?.groups) && q.data.groups.length > 0)?.data;
+            if (hit) root = hit;
+          }
+        }
         const groups = Array.isArray(root.groups) ? root.groups.map((g) => ({
           displayName: g && g.displayName,
           description: g && g.description,

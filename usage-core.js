@@ -555,15 +555,13 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
   }
 
   // ── v0.9.1 Quota Pools, Argon Weekly Allowance & Linear Depletion Forecast ──
+  const Q_AR = /argon|wtu/i, Q_CL = /claude|anthropic|gpt|openai/i, Q_GM = /gemini|google/i;
+  const qKindOf = (s, fb) => (!fb && Q_AR.test(s) ? 'gemini-argon' : Q_CL.test(s) ? 'claude' : Q_GM.test(s) ? 'gemini' : fb && Q_AR.test(s) ? 'gemini-argon' : '');
   function quotaGroupKind(group) {
     if (!group || typeof group !== 'object') return 'other';
-    const w5 = group.windows?.['5h']?.id || group.fiveHour?.id || '';
-    const ww = group.windows?.weekly?.id || group.weekly?.id || '';
-    const hay = `${group.id || ''} ${group.name || ''} ${group.description || ''} ${w5} ${ww}`.toLowerCase();
-    if (/argon|wtu/.test(hay)) return 'gemini-argon';
-    if (/claude|anthropic|gpt|openai/.test(hay)) return 'claude';
-    if (/gemini|google/.test(hay)) return 'gemini';
-    return 'other';
+    const w = group.windows;
+    const head = [group.id, group.groupId, group.name, group.label, group.displayName, w?.['5h']?.id || group.fiveHour?.id, w?.weekly?.id || group.weekly?.id].join(' ');
+    return qKindOf(head, 0) || (group.description && qKindOf(group.description, 1)) || 'other';
   }
 
   const Q_KIND_LBL = { 'gemini-argon': 'Gemini (Argon)', claude: 'Claude / GPT', gemini: 'Gemini' };
