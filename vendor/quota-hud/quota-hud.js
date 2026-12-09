@@ -295,7 +295,8 @@
       if (!uc?.quotaWindows) return [];
       const out = [];
       for (const g of groups) {
-        const kind = uc.quotaGroupKind?.(g) || 'other';
+        let kind = uc.quotaGroupKind?.(g) || 'other';
+        if (kind === 'other' && /neon|orchestrator|carbon|hydrogen/i.test(`${g.id || ''} ${g.name || ''}`)) kind = 'gemini';
         const name = KIND_NAME[kind] || String(g.name || g.id || 'Quota');
         for (const [wk, bucket] of uc.quotaWindows(g)) {
           const fc = uc.quotaForecast?.(bucket, wk);
@@ -304,8 +305,22 @@
           out.push({ key: `${g.id || name}|${wk}`, kind, name, wk, rem, fc });
         }
       }
-      out.sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9) || a.name.localeCompare(b.name) || (a.wk === '5h' ? -1 : 1));
-      return out;
+      // 降级兜底仅返回 5H（无周额度）时，合并与 Gemini 完全同池的 Argon / Neon 重复 5H 条目
+      const hasWeekly = out.some((b) => b.wk === 'weekly');
+      const gem5h = !hasWeekly ? out.find((b) => b.kind === 'gemini' && b.wk === '5h') : null;
+      const filtered = gem5h
+        ? out.filter((b) => {
+            if (b === gem5h) return true;
+            if (b.wk !== '5h' || (b.kind !== 'gemini-argon' && b.kind !== 'gemini')) return true;
+            const samePct = Math.round(b.rem * 100) === Math.round(gem5h.rem * 100);
+            const rA = b.fc?.resetAtMs || 0;
+            const rB = gem5h.fc?.resetAtMs || 0;
+            const sameReset = (!rA && !rB) || Math.abs(rA - rB) <= 60000;
+            return !(samePct && sameReset);
+          })
+        : out;
+      filtered.sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9) || a.name.localeCompare(b.name) || (a.wk === '5h' ? -1 : 1));
+      return filtered;
     };
 
     const render = () => {

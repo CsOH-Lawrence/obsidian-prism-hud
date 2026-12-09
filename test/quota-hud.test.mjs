@@ -265,3 +265,32 @@ test('quota-hud: survives document-start when head/body/documentElement are null
   assert.equal(rootEl.querySelectorAll('.agq-row').length, 4);
   env.win.__agPrismQuotaHud.destroy();
 });
+
+test('quota-hud: deduplicates identical 5h Gemini/Argon/Neon fallback pools when weekly is absent', async () => {
+  const resetIso = new Date(Date.now() + 4 * 3600e3).toISOString();
+  const { fallbackQuotaFromUserStatus } = await import('../vendor/pulse-dashboard/sidecars/panel/store.mjs');
+  const fbGroups = fallbackQuotaFromUserStatus({
+    userStatus: {
+      cascadeModelConfigData: {
+        clientModelConfigs: [
+          { label: 'Gemini 4 Carbon', modelOrAlias: { model: 'gemini-4-carbon' }, quotaInfo: { remainingFraction: 0.98, resetTime: resetIso } },
+          { label: 'Gemini 4 Argon', modelOrAlias: { model: 'gemini-4-argon' }, quotaInfo: { remainingFraction: 0.98, resetTime: resetIso } },
+          { label: 'Orchestrator (Neon)', modelOrAlias: { model: 'orchestrator-neon' }, quotaInfo: { remainingFraction: 0.98, resetTime: resetIso } },
+          { label: 'Claude Opus 4.6', modelOrAlias: { model: 'claude-opus-4-6' }, quotaInfo: { remainingFraction: 1, resetTime: resetIso } },
+        ],
+      },
+    },
+  });
+  assert.equal(fbGroups.some((g) => /orchestrator/i.test(g.id)), false, 'Orchestrator (Neon) must merge into gemini fallback pool');
+
+  const env = createContext({ snapshot: { groups: fbGroups } });
+  loadRuntime(env);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, HUD_REL), 'utf8'), env.ctx);
+  await flush(env);
+
+  const rootEl = env.document.getElementById('ag-prism-quota-hud');
+  const names = rootEl.querySelectorAll('.agq-name').map((n) => n.textContent);
+  assert.deepEqual(names, ['Gemini', 'Claude / GPT']);
+  assert.deepEqual(rootEl.querySelectorAll('.agq-pct').map((n) => n.textContent), ['98%', '100%']);
+  env.win.__agPrismQuotaHud.destroy();
+});
