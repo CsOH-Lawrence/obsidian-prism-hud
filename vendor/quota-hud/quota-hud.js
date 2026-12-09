@@ -12,7 +12,7 @@
   const STORE_KEY = 'ag-prism:quotaHud.v1';
   const TICK_MS = 15000;
   const FETCH_EVERY_MS = 60000;
-  const QUOTA_REFRESH_EVERY_MS = 180000;
+  const QUOTA_REFRESH_EVERY_MS = 60000;
   const FAIL_COOLDOWN_MS = 20000;
   const isFn = (v) => typeof v === 'function';
   const clamp01 = (n) => Math.max(0, Math.min(1, n));
@@ -193,6 +193,9 @@
     let bindingSeq = 0;
     let tickTimer = 0;
     let firstTimer = 0;
+    let mqSyncTimer = 0;
+    let mqUnsub = null;
+    let lastMqTs = 0;
     const rows = new Map(); // key -> { row, fill, ghost, pct, sub, cap, name, lv, last }
     const groupsEls = new Map(); // kind|name -> { node, tubes, glabel, rows }
 
@@ -475,10 +478,49 @@
       win.addEventListener('pointercancel', onUp, true);
     });
 
-    // ── 调度：后台标签页暂停 ──
+    // ── 调度：后台标签页暂停 + 监听 Redux modelQuotaApi 更新立即同步 7d ──
+    const readMqTs = () => {
+      try {
+        const ref = G.__agPrismStoreRef || win.__agPrismStoreRef;
+        const st = typeof ref?.deref === 'function' ? ref.deref() : ref;
+        const qs = st?.getState?.()?.modelQuotaApi?.queries;
+        if (!qs || typeof qs !== 'object') return 0;
+        let maxTs = Number(qs.all?.fulfilledTimeStamp || 0);
+        for (const q of Object.values(qs)) {
+          const ts = Number(q?.fulfilledTimeStamp || 0);
+          if (ts > maxTs) maxTs = ts;
+        }
+        return Number.isFinite(maxTs) ? maxTs : 0;
+      } catch { return 0; }
+    };
+    const attachMqWatcher = () => {
+      if (destroyed || mqUnsub) return;
+      try {
+        const ref = G.__agPrismStoreRef || win.__agPrismStoreRef;
+        const st = typeof ref?.deref === 'function' ? ref.deref() : ref;
+        if (!st || typeof st.subscribe !== 'function') return;
+        lastMqTs = readMqTs();
+        mqUnsub = st.subscribe(() => {
+          if (destroyed) return;
+          const ts = readMqTs();
+          if (ts > lastMqTs) {
+            lastMqTs = ts;
+            if (mqSyncTimer) clearTimeout(mqSyncTimer);
+            mqSyncTimer = setTimeout(() => { mqSyncTimer = 0; if (!destroyed) void fetchSnapshot(true); }, 250);
+          }
+        });
+      } catch {}
+    };
     const tick = () => {
       if (destroyed) return;
+      attachMqWatcher();
       if (document.hidden) return;
+      const ts = readMqTs();
+      if (ts > lastMqTs) {
+        lastMqTs = ts;
+        void fetchSnapshot(true);
+        return;
+      }
       if (!snap || Date.now() - lastFetchAt >= FETCH_EVERY_MS) void fetchSnapshot(false);
       else render();
     };
@@ -489,9 +531,10 @@
     const start = () => {
       if (destroyed) return;
       ensureMounted();
+      attachMqWatcher();
       render();
       // 等待遥测桥上线后再拉取首帧
-      firstTimer = setTimeout(() => { firstTimer = 0; void fetchSnapshot(false); }, 1200);
+      firstTimer = setTimeout(() => { firstTimer = 0; attachMqWatcher(); void fetchSnapshot(false); }, 1200);
     };
     if (document.body) start();
     else document.addEventListener('DOMContentLoaded', start, { once: true });
@@ -502,6 +545,9 @@
       onUp();
       clearInterval(tickTimer);
       if (firstTimer) clearTimeout(firstTimer);
+      if (mqSyncTimer) clearTimeout(mqSyncTimer);
+      try { mqUnsub?.(); } catch {}
+      mqUnsub = null;
       document.removeEventListener('visibilitychange', onVis);
       rows.clear();
       groupsEls.clear();

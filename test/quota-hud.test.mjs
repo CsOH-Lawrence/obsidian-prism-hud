@@ -423,3 +423,36 @@ test('store: persists 7d weekly quota to disk cache and merges it with live 5h f
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('quota-hud: refreshes immediately when Redux modelQuotaApi.queries updates via store.subscribe', async () => {
+  const subs = new Set();
+  let mqTs = 1000;
+  let calls = 0;
+  const env = createContext({ snapshot: SNAPSHOT });
+  env.win.agPulseHost.getMetrics = async (req) => {
+    calls += 1;
+    return {
+      groups: [
+        { id: 'gemini', name: 'Gemini', windows: { '5h': { available: true, remaining: calls >= 2 ? 0.85 : 0.97, resetAt: new Date(Date.now() + 3600e3).toISOString() }, weekly: { available: true, remaining: calls >= 2 ? 0.28 : 0.32, resetAt: new Date(Date.now() + 3 * 86400e3).toISOString() } } },
+      ],
+    };
+  };
+  env.win.__agPrismStoreRef = {
+    getState: () => ({ modelQuotaApi: { queries: { all: { fulfilledTimeStamp: mqTs } } } }),
+    subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); },
+  };
+  loadRuntime(env);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, HUD_REL), 'utf8'), env.ctx);
+  await flush(env);
+  const rootEl = env.document.getElementById('ag-prism-quota-hud');
+  assert.deepEqual(rootEl.querySelectorAll('.agq-pct').map((n) => n.textContent), ['97%', '32%']);
+
+  // 模拟点开 View Usage 后 modelQuotaApi.queries.all 刷新
+  mqTs = 2000;
+  for (const fn of subs) fn();
+  await flush(env);
+  assert.deepEqual(rootEl.querySelectorAll('.agq-pct').map((n) => n.textContent), ['85%', '28%']);
+
+  env.win.__agPrismQuotaHud.destroy();
+  assert.equal(subs.size, 0, 'store subscription must unsubscribe on destroy');
+});
