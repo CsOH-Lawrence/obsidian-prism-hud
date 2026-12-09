@@ -319,9 +319,9 @@
           out.push({ key: `${g.id || name}|${wk}`, kind, name, wk, rem, fc });
         }
       }
-      // 降级兜底仅返回 5H（无周额度）时，合并与 Gemini 完全同池的 Argon / Neon 重复 5H 条目
-      const hasWeekly = out.some((b) => b.wk === 'weekly');
-      const gem5h = !hasWeekly ? out.find((b) => b.kind === 'gemini' && b.wk === '5h') : null;
+      // 当 Argon 本身没有独立周额度且其 5H 与 Gemini 完全同池时，合并为一条 Gemini 5H
+      const argonHasWeekly = out.some((b) => b.kind === 'gemini-argon' && b.wk === 'weekly');
+      const gem5h = !argonHasWeekly ? out.find((b) => b.kind === 'gemini' && b.wk === '5h') : null;
       const filtered = gem5h
         ? out.filter((b) => {
             if (b === gem5h) return true;

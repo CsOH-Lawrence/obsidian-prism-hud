@@ -406,6 +406,19 @@ test('store: persists 7d weekly quota to disk cache and merges it with live 5h f
     assert.equal(gem.windows['5h'].remaining, 0.91, '5h must stay live from GetUserStatus');
     assert.equal(gem.windows.weekly.remaining, 0.32, 'weekly 7d must be preserved from disk cache');
     assert.equal(claude.windows.weekly.remaining, 0, '0% weekly must be preserved from disk cache');
+
+    // 当 Gemini/Claude 已合并 7d 缓存而 fallback 仍带出同池 Gemini Argon 5H 时，HUD 必须去重 Argon
+    const s3Groups = [
+      ...s2.quota,
+      { id: 'gemini-argon', name: 'Gemini (Argon)', windows: { '5h': { available: true, remaining: 0.91, resetAt: future5h } } },
+    ];
+    const env = createContext({ snapshot: { groups: s3Groups } });
+    loadRuntime(env);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, HUD_REL), 'utf8'), env.ctx);
+    await flush(env);
+    const rootEl = env.document.getElementById('ag-prism-quota-hud');
+    assert.deepEqual(rootEl.querySelectorAll('.agq-name').map((n) => n.textContent), ['Gemini', 'Gemini', 'Claude / GPT', 'Claude / GPT']);
+    env.win.__agPrismQuotaHud.destroy();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
