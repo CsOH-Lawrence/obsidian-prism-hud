@@ -352,5 +352,61 @@ test('quota-hud: renderer-rpc-adapter reads modelQuotaApi.queries when activeLs.
   assert.deepEqual(rootEl.querySelectorAll('.agq-name').map((n) => n.textContent), ['Gemini', 'Gemini', 'Claude / GPT']);
   assert.deepEqual(rootEl.querySelectorAll('.agq-lv').map((n) => n.textContent), ['5H', '周', '周']);
   assert.deepEqual(rootEl.querySelectorAll('.agq-pct').map((n) => n.textContent), ['97%', '32%', '0%']);
+  assert.equal(rootEl.querySelectorAll('.agq-flow-h').length, 3, 'expanded horizontal fluid flow layer on every bar');
   env.win.__agPrismQuotaHud.destroy();
+});
+
+test('store: persists 7d weekly quota to disk cache and merges it with live 5h fallback after reload', async () => {
+  const os = await import('node:os');
+  const { MetricsStore } = await import('../vendor/pulse-dashboard/sidecars/panel/store.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-qcache-'));
+  const future5h = new Date(Date.now() + 3 * 3600e3).toISOString();
+  const future7d = new Date(Date.now() + 4 * 86400e3).toISOString();
+  let mode = 'full';
+  const mockClient = {
+    async call(method) {
+      if (method === 'GetUserStatus') {
+        return {
+          userStatus: {
+            email: 'u@example.com',
+            cascadeModelConfigData: {
+              clientModelConfigs: [
+                { label: 'Gemini 4 Hydrogen', modelOrAlias: { model: 'gemini-4-hydrogen' }, quotaInfo: { remainingFraction: 0.91, resetTime: future5h } },
+                { label: 'Claude Opus 5.5', modelOrAlias: { model: 'claude-opus-5-5' }, quotaInfo: { remainingFraction: 1, resetTime: future5h } },
+              ],
+            },
+          },
+        };
+      }
+      if (method === 'RetrieveUserQuotaSummary') {
+        if (mode === 'full') {
+          return {
+            groups: [
+              { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.97, resetTime: future5h }, { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.32, resetTime: future7d }] },
+              { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0, resetTime: future7d }] },
+            ],
+          };
+        }
+        return { groups: [] };
+      }
+      return {};
+    },
+  };
+  try {
+    const s1 = new MetricsStore(mockClient, { dataDir: tmpDir, transcripts: null });
+    await s1.refreshQuota(true);
+    assert.equal(s1.quota[0].windows.weekly.remaining, 0.32);
+
+    // 模拟 Ctrl+Shift+R 后新 MetricsStore 实例且 modelQuotaApi.queries 暂为空
+    mode = 'empty';
+    const s2 = new MetricsStore(mockClient, { dataDir: tmpDir, transcripts: null });
+    await s2.refreshQuota(true);
+    const gem = s2.quota.find((g) => g.id === 'gemini');
+    const claude = s2.quota.find((g) => g.id === 'claude');
+    assert.equal(gem.windows['5h'].remaining, 0.91, '5h must stay live from GetUserStatus');
+    assert.equal(gem.windows.weekly.remaining, 0.32, 'weekly 7d must be preserved from disk cache');
+    assert.equal(claude.windows.weekly.remaining, 0, '0% weekly must be preserved from disk cache');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

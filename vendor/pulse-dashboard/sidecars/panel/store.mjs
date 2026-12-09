@@ -2,6 +2,7 @@
 // Integrated & adapted for Obsidian Prism under GPL-3.0-only compatibility terms.
 // Supports isolated dataDir & cdpPort options and enriches listConversations with subagent/workspace metadata.
 import { BackgroundStatistics } from './background-statistics.mjs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { collectionFailure } from './collection-state.mjs';
 import { createHash } from 'node:crypto';
@@ -274,16 +275,66 @@ export class MetricsStore {
       if (!hasUsablePool(primaryQuota)) {
         const fallbackQuota = fallbackQuotaFromUserStatus(user);
         if (hasUsablePool(fallbackQuota)) {
-          this.quota = fallbackQuota;
+          this.quota = this._mergeCachedWeekly(identity, fallbackQuota, Date.now());
           this.quotaAt = Date.now();
           return;
         }
         if (quotaErr) throw quotaErr;
       }
       this.quota = Array.isArray(primaryQuota) ? primaryQuota : [];
+      if (hasUsablePool(this.quota)) this._saveQuotaCache(identity, this.quota);
       this.quotaAt = Date.now();
     })().finally(() => { this.quotaPending = null; });
     return this.quotaPending;
+  }
+
+  _quotaCachePath() {
+    return this.dataDir ? join(this.dataDir, 'quota-summary-cache.json') : null;
+  }
+
+  _saveQuotaCache(identity, groups) {
+    try {
+      const fp = this._quotaCachePath();
+      if (!fp || !Array.isArray(groups) || !groups.some((g) => g?.windows?.weekly?.available)) return;
+      mkdirSync(dirname(fp), { recursive: true });
+      const tmp = `${fp}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ identity: identity || null, savedAt: Date.now(), groups }), { encoding: 'utf8', mode: 0o600 });
+      renameSync(tmp, fp);
+    } catch {}
+  }
+
+  _mergeCachedWeekly(identity, fallbackGroups, now = Date.now()) {
+    try {
+      const fp = this._quotaCachePath();
+      if (!fp) return fallbackGroups;
+      const parsed = JSON.parse(readFileSync(fp, 'utf8'));
+      if (!parsed || !Array.isArray(parsed.groups)) return fallbackGroups;
+      if (identity && parsed.identity && parsed.identity !== identity) return fallbackGroups;
+      const cachedByKind = new Map();
+      const kindOf = (g) => {
+        const s = `${g?.id || ''} ${g?.name || ''}`.toLowerCase();
+        if (/argon|wtu/.test(s)) return 'gemini-argon';
+        if (/claude|anthropic|gpt|openai/.test(s)) return 'claude';
+        if (/gemini|google/.test(s)) return 'gemini';
+        return s.trim();
+      };
+      for (const cg of parsed.groups) {
+        const wk = cg?.windows?.weekly;
+        if (!wk || wk.available === false || wk.disabled === true) continue;
+        const resetMs = wk.resetAt ? Date.parse(wk.resetAt) : NaN;
+        if (Number.isFinite(resetMs) && resetMs <= now) continue;
+        cachedByKind.set(kindOf(cg), wk);
+      }
+      if (!cachedByKind.size) return fallbackGroups;
+      return fallbackGroups.map((fg) => {
+        if (fg?.windows?.weekly?.available) return fg;
+        const wk = cachedByKind.get(kindOf(fg));
+        if (!wk) return fg;
+        return { ...fg, windows: { ...(fg.windows || {}), weekly: { ...wk, cached: true } } };
+      });
+    } catch {
+      return fallbackGroups;
+    }
   }
 
   async listConversations(force = false) {
