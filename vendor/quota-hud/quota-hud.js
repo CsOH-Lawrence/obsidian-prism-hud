@@ -53,10 +53,19 @@
     '.agq-ghost{background:rgba(255,255,255,.55);transition:width .7s cubic-bezier(.4,0,.2,1) .55s}',
     '.agq-fill{overflow:hidden;background:linear-gradient(90deg,var(--c2),var(--c1));box-shadow:0 0 12px -1px var(--c1);transition:width .9s cubic-bezier(.22,1.15,.36,1)}',
     '.agq-fill::before{content:"";position:absolute;inset:0 0 50% 0;border-radius:inherit;background:linear-gradient(rgba(255,255,255,.45),rgba(255,255,255,0))}',
-    // 光泽扫过：只动 transform（合成层），不再逐帧重绘 background-position
-    '.agq-fill::after{content:"";position:absolute;top:0;bottom:0;left:0;width:50%;background:linear-gradient(100deg,rgba(255,255,255,0) 10%,rgba(255,255,255,.7) 50%,rgba(255,255,255,0) 90%);transform:translate3d(-110%,0,0);animation:agq-sweep 3.6s cubic-bezier(.45,.05,.25,1) infinite;will-change:transform;pointer-events:none}',
+    // 光泽扫过 + 液流微泡 + 末端能量高光（全部仅走 transform/opacity 合成层）
+    '.agq-fill::after{content:"";position:absolute;top:0;bottom:0;left:0;width:52%;background:linear-gradient(100deg,rgba(255,255,255,0) 10%,rgba(255,255,255,.68) 50%,rgba(255,255,255,0) 90%);transform:translate3d(-110%,0,0);animation:agq-sweep 3.2s cubic-bezier(.45,.05,.25,1) infinite;will-change:transform;pointer-events:none}',
+    '.agq-group:nth-child(1) .agq-row:nth-child(2) .agq-fill::after{animation-delay:.22s}',
+    '.agq-group:nth-child(2) .agq-row:nth-child(1) .agq-fill::after{animation-delay:.44s}',
+    '.agq-group:nth-child(2) .agq-row:nth-child(2) .agq-fill::after{animation-delay:.66s}',
+    '.agq-liq{display:block;position:absolute;inset:0;overflow:hidden;border-radius:inherit;pointer-events:none}',
+    '.agq-bub{position:absolute;top:50%;left:-6px;width:3px;height:3px;margin-top:-1.5px;border-radius:50%;background:rgba(255,255,255,.72);box-shadow:0 0 4px rgba(255,255,255,.7);opacity:0;animation:agq-drift 2.8s ease-in infinite;will-change:transform,opacity}',
+    '.agq-bub:nth-child(2){top:28%;width:2px;height:2px;margin-top:-1px;animation-duration:3.5s;animation-delay:1.0s}',
+    '.agq-bub:nth-child(3){top:72%;width:2.5px;height:2.5px;margin-top:-1.25px;animation-duration:3.1s;animation-delay:1.9s}',
+    '.agq-tip{position:absolute;top:0;bottom:0;right:0;width:6px;border-radius:inherit;background:radial-gradient(circle at 100% 50%,rgba(255,255,255,.95),rgba(255,255,255,0) 75%);box-shadow:0 0 8px 1px var(--c1);animation:agq-tip 2.2s ease-in-out infinite;will-change:opacity,transform;pointer-events:none}',
+    '.agq-row[data-empty] :is(.agq-tip,.agq-liq){display:none}',
     '.agq-row[data-warn="2"] .agq-fill{animation:agq-pulse 1.6s ease-in-out infinite}',
-    '.agq-wave,.agq-liq{display:none}',
+    '.agq-wave{display:none}',
     '.agq-ticks{position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),var(--qh-tick) calc(10% - 1px) 10%)}',
     '.agq-sub{height:0;overflow:hidden;opacity:0;font-size:10px;color:var(--qh-mut);transition:height .22s ease,opacity .22s ease,margin .22s ease}',
     '#' + ROOT_ID + ':hover .agq-sub{height:13px;opacity:1;margin-top:3px}',
@@ -77,9 +86,10 @@
     '#' + ROOT_ID + '[data-collapsed] .agq-fill{overflow:visible;background:linear-gradient(0deg,var(--c2),var(--c1));box-shadow:inset 3px 0 5px -3px rgba(255,255,255,.55),inset -3px 0 6px -2px rgba(0,0,0,.32),0 0 14px -3px var(--c1)}',
     '#' + ROOT_ID + '[data-collapsed] .agq-fill::before,#' + ROOT_ID + '[data-collapsed] .agq-fill::after{display:none}',
     '#' + ROOT_ID + '[data-collapsed] .agq-liq{display:block;position:absolute;inset:0;overflow:hidden;border-radius:inherit}',
-    '.agq-bub{position:absolute;bottom:-4px;left:28%;width:3px;height:3px;border-radius:50%;background:rgba(255,255,255,.7);box-shadow:0 0 3px rgba(255,255,255,.6);opacity:0;animation:agq-rise 3.4s ease-in infinite;will-change:transform,opacity}',
-    '.agq-bub:nth-child(2){left:58%;width:2px;height:2px;animation-duration:4.2s;animation-delay:1.3s}',
-    '.agq-bub:nth-child(3){left:40%;width:2.5px;height:2.5px;animation-duration:3.8s;animation-delay:2.4s}',
+    '#' + ROOT_ID + '[data-collapsed] .agq-bub{top:auto;bottom:-4px;left:28%;margin-top:0;animation-name:agq-rise;animation-duration:3.4s}',
+    '#' + ROOT_ID + '[data-collapsed] .agq-bub:nth-child(2){left:58%;animation-duration:4.2s;animation-delay:1.3s}',
+    '#' + ROOT_ID + '[data-collapsed] .agq-bub:nth-child(3){left:40%;animation-duration:3.8s;animation-delay:2.4s}',
+    '#' + ROOT_ID + '[data-collapsed] .agq-tip{top:-2px;bottom:auto;left:1px;right:1px;width:auto;height:4px;background:radial-gradient(ellipse at 50% 50%,rgba(255,255,255,.75),rgba(255,255,255,0) 75%)}',
     '#' + ROOT_ID + '[data-collapsed] .agq-wave{display:block;position:absolute;left:0;top:-5px;width:200%;height:6px;background:var(--c1);',
     "-webkit-mask:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 6' preserveAspectRatio='none'%3E%3Cpath d='M0 3Q3.5 0 7 3T14 3T21 3T28 3V6H0Z'/%3E%3C/svg%3E\") 0 0/100% 100% no-repeat;",
     "mask:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 6' preserveAspectRatio='none'%3E%3Cpath d='M0 3Q3.5 0 7 3T14 3T21 3T28 3V6H0Z'/%3E%3C/svg%3E\") 0 0/100% 100% no-repeat;",
@@ -88,6 +98,8 @@
     '#' + ROOT_ID + '[data-collapsed] .agq-row[data-empty] :is(.agq-wave,.agq-liq){display:none}',
     '#' + ROOT_ID + '[data-collapsed] .agq-ticks{z-index:2;background:radial-gradient(ellipse 70% 10% at 50% 3%,rgba(255,255,255,.32),transparent 100%),linear-gradient(90deg,rgba(255,255,255,0) 12%,rgba(255,255,255,.42) 22%,rgba(255,255,255,.08) 36%,rgba(255,255,255,0) 58%,rgba(255,255,255,.14) 84%,rgba(255,255,255,0) 96%)}',
     '@keyframes agq-sweep{0%{transform:translate3d(-110%,0,0)}55%,100%{transform:translate3d(220%,0,0)}}',
+    '@keyframes agq-drift{0%{transform:translate3d(0,0,0) scale(.6);opacity:0}18%{opacity:.8}100%{transform:translate3d(175px,0,0) scale(1);opacity:0}}',
+    '@keyframes agq-tip{0%,100%{opacity:.55;transform:scale(1)}50%{opacity:1;transform:scale(1.12)}}',
     // 折叠态玻璃管：自下而上掠过的镜面光泽，四根管依次错峰
     '#' + ROOT_ID + '[data-collapsed] .agq-bar::after{content:"";position:absolute;left:-2px;right:-2px;top:100%;height:42%;z-index:3;pointer-events:none;background:linear-gradient(0deg,rgba(255,255,255,0) 8%,rgba(255,255,255,.62) 50%,rgba(255,255,255,0) 92%);transform:translate3d(0,0,0) skewY(-18deg);animation:agq-sweep-v 4.2s cubic-bezier(.45,.05,.25,1) infinite;will-change:transform}',
     '#' + ROOT_ID + '[data-collapsed] .agq-group:nth-child(1) .agq-row:nth-child(2) .agq-bar::after{animation-delay:.22s}',
@@ -377,7 +389,7 @@
           // 液态层：气泡（裁剪在液体内）+ 前后两层流动波面
           const liq = el('i', 'agq-liq');
           liq.append(el('i', 'agq-bub'), el('i', 'agq-bub'), el('i', 'agq-bub'));
-          fill.append(liq, el('i', 'agq-wave agq-wave-b'), el('i', 'agq-wave'));
+          fill.append(liq, el('i', 'agq-tip'), el('i', 'agq-wave agq-wave-b'), el('i', 'agq-wave'));
           bar.append(ghost, fill, el('i', 'agq-ticks'));
           const sub = el('div', 'agq-sub');
           const cap = el('div', 'agq-cap');

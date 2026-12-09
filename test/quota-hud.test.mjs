@@ -158,6 +158,7 @@ test('quota-hud: renders four XP bars (2 pools × 5h/weekly) ordered Gemini→Cl
   const fill0 = rootEl.querySelectorAll('.agq-fill')[0];
   assert.equal(fill0.querySelectorAll('agq-wave').length, 2, 'two flowing wave layers');
   assert.equal(fill0.querySelectorAll('agq-bub').length, 3, 'three rising bubbles');
+  assert.equal(fill0.querySelectorAll('agq-tip').length, 1, 'leading-edge meniscus tip');
 
   // 折叠并持久化
   const foldBtn = rootEl.querySelectorAll('.agq-fold')[0];
