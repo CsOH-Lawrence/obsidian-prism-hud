@@ -46,9 +46,15 @@ function createFakeDom() {
     getBoundingClientRect() { return { top: 100, left: 0, width: 212, height: 120 }; }
     get offsetHeight() { return 120; }
     querySelectorAll(sel) {
-      const cls = sel.replace(/^\./, '');
+      const parts = String(sel || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const matchOne = (n, p) => {
+        if (p.startsWith('.')) return String(n.className).split(/\s+/).includes(p.slice(1));
+        const attrPairs = [...p.matchAll(/\[([^\]=]+)="([^"]*)"\]/g)];
+        if (attrPairs.length) return attrPairs.every(([, k, v]) => n.getAttribute(k) === v);
+        return n.tagName === p.toUpperCase() || String(n.className).split(/\s+/).includes(p);
+      };
       const out = [];
-      const walk = (n) => { for (const c of n.children) { if (String(c.className).split(/\s+/).includes(cls)) out.push(c); walk(c); } };
+      const walk = (n) => { for (const c of n.children) { if (parts.some((p) => matchOne(c, p))) out.push(c); walk(c); } };
       walk(this);
       return out;
     }
@@ -58,6 +64,8 @@ function createFakeDom() {
     listeners: new Map(),
     createElement: (t) => new Node(t),
     createElementNS: (_ns, t) => new Node(t),
+    querySelectorAll: (sel) => doc.documentElement.querySelectorAll(sel),
+    querySelector: (sel) => doc.documentElement.querySelectorAll(sel)[0] || null,
     getElementById: (id) => { const n = byId.get(id); return n && n.isConnected ? n : null; },
     addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, new Set()); this.listeners.get(t).add(fn); },
     removeEventListener(t, fn) { this.listeners.get(t)?.delete(fn); },
@@ -314,14 +322,14 @@ test('quota-hud: renderer-rpc-adapter reads modelQuotaApi.queries when activeLs.
                     displayName: 'Gemini Models',
                     description: 'Models within this group: Gemini 4 Neon, Orchestrator (Argon)',
                     buckets: [
-                      { bucketId: 'gemini-weekly', window: 'weekly', remaining: { case: 'remainingFraction', value: 0.32 }, disabled: false, resetTime: { seconds: '1797124659', nanos: 0 } },
-                      { bucketId: 'gemini-5h', window: '5h', remaining: { case: 'remainingFraction', value: 0.97 }, disabled: false, resetTime: { seconds: '1796832862', nanos: 0 } },
+                      { bucketId: 'gemini-weekly', window: 'weekly', remaining: { case: 'remainingFraction', value: 0.32 }, disabled: false, resetTime: { seconds: String(Math.floor(Date.now() / 1000) + 3 * 86400), nanos: 0 } },
+                      { bucketId: 'gemini-5h', window: '5h', remaining: { case: 'remainingFraction', value: 0.97 }, disabled: false, resetTime: { seconds: String(Math.floor(Date.now() / 1000) + 3600), nanos: 0 } },
                     ],
                   },
                   {
                     displayName: 'Claude and GPT models',
                     buckets: [
-                      { bucketId: '3p-weekly', window: 'weekly', remaining: { case: 'remainingFraction', value: 0 }, disabled: false, resetTime: { seconds: '1796923907', nanos: 0 } },
+                      { bucketId: '3p-weekly', window: 'weekly', remaining: { case: 'remainingFraction', value: 0 }, disabled: false, resetTime: { seconds: String(Math.floor(Date.now() / 1000) + 86400), nanos: 0 } },
                       { bucketId: '3p-5h', window: '5h', remaining: { case: 'remainingFraction', value: 1 }, disabled: true },
                     ],
                   },
@@ -455,4 +463,42 @@ test('quota-hud: refreshes immediately when Redux modelQuotaApi.queries updates 
 
   env.win.__agPrismQuotaHud.destroy();
   assert.equal(subs.size, 0, 'store subscription must unsubscribe on destroy');
+});
+
+test('quota-hud: localOnly sidebar filter hides remote-computer rows while keeping This computer & selected rows, and restores cleanly', async () => {
+  const env = createContext({ snapshot: SNAPSHOT });
+  const mkRow = (titleTxt, hostTxt, selected = false) => {
+    const r = env.document.createElement('div');
+    r.setAttribute('data-testid', 'conversation-row-sidebar');
+    if (selected) r.setAttribute('data-selected', 'true');
+    const t = env.document.createElement('div'); t.textContent = titleTxt;
+    const h = env.document.createElement('span'); h.textContent = hostTxt;
+    r.append(t, h);
+    env.document.body.appendChild(r);
+    return r;
+  };
+  const rLocal = mkRow('Antigravity界面调整', 'This computer');
+  const rRemote = mkRow('Computer Networks Exam', 'ziqhuawei-matebook-6-local-vivid...');
+  const rRemoteSel = mkRow('Active Remote Task', 'ziqhuawei-matebook-6-local-vivid...', true);
+
+  loadRuntime(env);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, HUD_REL), 'utf8'), env.ctx);
+  await flush(env);
+
+  const rootEl = env.document.getElementById('ag-prism-quota-hud');
+  const localBtn = rootEl.querySelectorAll('.agq-local')[0];
+  assert.ok(localBtn, 'localOnly toggle button must exist');
+  assert.equal(rRemote.getAttribute('data-ag-prism-remote-hidden'), null);
+
+  // 开启仅本机过滤
+  localBtn.dispatch('click');
+  assert.equal(localBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(rLocal.getAttribute('data-ag-prism-remote-hidden'), null, 'This computer row must stay visible');
+  assert.equal(rRemote.getAttribute('data-ag-prism-remote-hidden'), '1', 'remote row must be hidden');
+  assert.equal(rRemoteSel.getAttribute('data-ag-prism-remote-hidden'), null, 'selected row must never be hidden');
+  assert.equal(JSON.parse(env.storage.get('ag-prism:quotaHud.v1')).localOnly, true);
+
+  // 销毁时恢复所有行
+  env.win.__agPrismQuotaHud.destroy();
+  assert.equal(rRemote.getAttribute('data-ag-prism-remote-hidden'), null, 'destroy must unhide remote rows');
 });

@@ -73,7 +73,7 @@
     '.agq-empty{padding:4px 0 2px;color:var(--qh-mut);font-size:10.5px}',
     // 折叠：液态玻璃竖管（玻璃管身 + 流动波面 + 上浮气泡 + 高光反射），底部组昵称
     '#' + ROOT_ID + '[data-collapsed]{width:auto;padding:8px 10px 9px}',
-    '#' + ROOT_ID + '[data-collapsed] .agq-title,#' + ROOT_ID + '[data-collapsed] .agq-refresh{display:none}',
+    '#' + ROOT_ID + '[data-collapsed] .agq-title,#' + ROOT_ID + '[data-collapsed] .agq-refresh,#' + ROOT_ID + '[data-collapsed] .agq-local{display:none}',
     '#' + ROOT_ID + '[data-collapsed] .agq-head{justify-content:center;margin-bottom:7px}',
     '#' + ROOT_ID + '[data-collapsed] .agq-list{flex-direction:row;gap:12px;justify-content:center}',
     '#' + ROOT_ID + '[data-collapsed] .agq-group{align-items:center;gap:5px}',
@@ -114,6 +114,8 @@
     '@keyframes agq-spin{to{transform:rotate(360deg)}}',
     '@media (prefers-reduced-motion:reduce){#' + ROOT_ID + ' *,#' + ROOT_ID + ' *::after{animation:none!important;transition:none!important}}',
     'html[data-ag-cs-motion="off"] #' + ROOT_ID + ' *,html[data-ag-cs-motion="off"] #' + ROOT_ID + ' *::after{animation:none!important}',
+    '.agq-btn[aria-pressed="true"]{color:var(--ag-cs-accent,#22D3EE);background:var(--qh-track)}',
+    '[data-testid="conversation-row-sidebar"][data-ag-prism-remote-hidden="1"]{display:none!important}',
   ].join('');
 
   const KIND_NAME = { gemini: 'Gemini', 'gemini-argon': 'Gemini Argon', claude: 'Claude / GPT' };
@@ -133,8 +135,8 @@
     } catch { return false; }
   };
   const T = () => (isZh()
-    ? { title: '配额余量', refresh: '刷新配额', collapse: '折叠', expand: '展开', wait: '等待配额数据…', none: '暂无配额数据', resetIn: '后重置', resetSoon: '即将重置', wk: '周', h5: '5H', left: '剩余' }
-    : { title: 'QUOTA', refresh: 'Refresh quotas', collapse: 'Collapse', expand: 'Expand', wait: 'Waiting for quota data…', none: 'No quota data yet', resetIn: '', resetSoon: 'Resetting soon', wk: 'WK', h5: '5H', left: 'left' });
+    ? { title: '配额余量', refresh: '刷新配额', localOn: '仅显示本机会话（点击恢复全部）', localOff: '只看本机 (This computer)', collapse: '折叠', expand: '展开', wait: '等待配额数据…', none: '暂无配额数据', resetIn: '后重置', resetSoon: '即将重置', wk: '周', h5: '5H', left: '剩余' }
+    : { title: 'QUOTA', refresh: 'Refresh quotas', localOn: 'This computer only (click to show all)', localOff: 'Filter sidebar: This computer only', collapse: 'Collapse', expand: 'Expand', wait: 'Waiting for quota data…', none: 'No quota data yet', resetIn: '', resetSoon: 'Resetting soon', wk: 'WK', h5: '5H', left: 'left' });
 
   const fmtEta = (ms, zh) => {
     const s = Math.max(60, Math.round(ms / 1000));
@@ -157,6 +159,7 @@
     return s;
   };
   const ICON_REFRESH = ['M21 12a9 9 0 1 1-2.64-6.36', 'M21 4v5h-5'];
+  const ICON_LOCAL = ['M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z', 'M2 19h20'];
   const ICON_COLLAPSE = ['M9 6l6 6-6 6'];
   const ICON_EXPAND = ['M15 6l-6 6 6 6'];
 
@@ -174,11 +177,12 @@
       return {
         top: typeof p?.top === 'number' && p.top >= 0 && p.top <= 92 ? p.top : 38,
         collapsed: p?.collapsed === true,
+        localOnly: p?.localOnly === true,
       };
-    } catch { return { top: 38, collapsed: false }; }
+    } catch { return { top: 38, collapsed: false, localOnly: false }; }
   };
   const savePrefs = (prefs) => {
-    try { G.localStorage?.setItem(STORE_KEY, JSON.stringify({ top: Math.round(prefs.top * 10) / 10, collapsed: !!prefs.collapsed })); } catch {}
+    try { G.localStorage?.setItem(STORE_KEY, JSON.stringify({ top: Math.round(prefs.top * 10) / 10, collapsed: !!prefs.collapsed, localOnly: !!prefs.localOnly })); } catch {}
   };
 
   function createQuotaHud() {
@@ -196,6 +200,8 @@
     let mqSyncTimer = 0;
     let mqUnsub = null;
     let lastMqTs = 0;
+    let sbObs = null;
+    let sbTimer = 0;
     const rows = new Map(); // key -> { row, fill, ghost, pct, sub, cap, name, lv, last }
     const groupsEls = new Map(); // kind|name -> { node, tubes, glabel, rows }
 
@@ -219,12 +225,15 @@
 
     const head = el('div', 'agq-head');
     const title = el('span', 'agq-title');
+    const localBtn = el('button', 'agq-btn agq-local');
+    localBtn.type = 'button';
+    localBtn.appendChild(svg(ICON_LOCAL));
     const refreshBtn = el('button', 'agq-btn agq-refresh');
     refreshBtn.type = 'button';
     refreshBtn.appendChild(svg(ICON_REFRESH));
     const foldBtn = el('button', 'agq-btn agq-fold');
     foldBtn.type = 'button';
-    head.append(title, refreshBtn, foldBtn);
+    head.append(title, localBtn, refreshBtn, foldBtn);
     const list = el('div', 'agq-list');
     rootEl.append(head, list);
 
@@ -242,6 +251,9 @@
       rootEl.setAttribute('aria-label', t.title);
       refreshBtn.title = t.refresh;
       refreshBtn.setAttribute('aria-label', t.refresh);
+      localBtn.setAttribute('aria-pressed', String(!!prefs.localOnly));
+      localBtn.title = prefs.localOnly ? t.localOn : t.localOff;
+      localBtn.setAttribute('aria-label', localBtn.title);
       const collapsed = rootEl.hasAttribute('data-collapsed');
       foldBtn.replaceChildren(svg(collapsed ? ICON_EXPAND : ICON_COLLAPSE));
       foldBtn.title = collapsed ? t.expand : t.collapse;
@@ -439,7 +451,60 @@
       if (!same(list, gNodes)) list.replaceChildren(...gNodes);
     };
 
-    // ── 交互：刷新 / 折叠 / 纵向拖拽 ──
+    // ── 侧栏「只看本机 (This computer)」过滤 ──
+    const isLocalSidebarRow = (row) => {
+      if (!row) return true;
+      if (row.getAttribute?.('data-selected') === 'true') return true;
+      const leaves = row.querySelectorAll?.('span,div,p');
+      if (leaves && leaves.length) {
+        for (const n of leaves) {
+          if (/^(?:this computer|本机|此电脑)$/i.test((n.textContent || '').trim())) return true;
+        }
+        return false;
+      }
+      return /\bthis computer\b|本机|此电脑/i.test(row.textContent || '');
+    };
+    const syncSidebarFilter = () => {
+      if (destroyed) return;
+      try {
+        const list = document.querySelectorAll?.('[data-testid="conversation-row-sidebar"]');
+        if (!list) return;
+        for (const row of list) {
+          if (prefs.localOnly && !isLocalSidebarRow(row)) {
+            if (row.getAttribute?.('data-ag-prism-remote-hidden') !== '1') row.setAttribute?.('data-ag-prism-remote-hidden', '1');
+          } else if (row.getAttribute?.('data-ag-prism-remote-hidden') === '1') {
+            row.removeAttribute?.('data-ag-prism-remote-hidden');
+          }
+        }
+      } catch {}
+    };
+    const syncSidebarObserver = () => {
+      if (!prefs.localOnly || destroyed) {
+        try { sbObs?.disconnect?.(); } catch {}
+        sbObs = null;
+        return;
+      }
+      if (sbObs || typeof G.MutationObserver !== 'function') return;
+      const host = document.querySelector?.('[data-testid="conversation-list-sidebar"]') || document.body;
+      if (!host) return;
+      try {
+        sbObs = new G.MutationObserver(() => {
+          if (destroyed || !prefs.localOnly || sbTimer) return;
+          sbTimer = setTimeout(() => { sbTimer = 0; syncSidebarFilter(); }, 80);
+        });
+        sbObs.observe(host, { childList: true, subtree: true });
+      } catch {}
+    };
+
+    // ── 交互：仅本机 / 刷新 / 折叠 / 纵向拖拽 ──
+    localBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      prefs.localOnly = !prefs.localOnly;
+      savePrefs(prefs);
+      applyChrome();
+      syncSidebarFilter();
+      syncSidebarObserver();
+    });
     refreshBtn.addEventListener('click', (e) => { e.stopPropagation(); void fetchSnapshot(true); });
     foldBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -514,6 +579,7 @@
     const tick = () => {
       if (destroyed) return;
       attachMqWatcher();
+      if (prefs.localOnly) { syncSidebarFilter(); syncSidebarObserver(); }
       if (document.hidden) return;
       const ts = readMqTs();
       if (ts > lastMqTs) {
@@ -532,6 +598,8 @@
       if (destroyed) return;
       ensureMounted();
       attachMqWatcher();
+      syncSidebarFilter();
+      syncSidebarObserver();
       render();
       // 等待遥测桥上线后再拉取首帧
       firstTimer = setTimeout(() => { firstTimer = 0; attachMqWatcher(); void fetchSnapshot(false); }, 1200);
@@ -546,6 +614,14 @@
       clearInterval(tickTimer);
       if (firstTimer) clearTimeout(firstTimer);
       if (mqSyncTimer) clearTimeout(mqSyncTimer);
+      if (sbTimer) clearTimeout(sbTimer);
+      try { sbObs?.disconnect?.(); } catch {}
+      sbObs = null;
+      try {
+        for (const row of document.querySelectorAll?.('[data-testid="conversation-row-sidebar"][data-ag-prism-remote-hidden="1"]') || []) {
+          row.removeAttribute?.('data-ag-prism-remote-hidden');
+        }
+      } catch {}
       try { mqUnsub?.(); } catch {}
       mqUnsub = null;
       document.removeEventListener('visibilitychange', onVis);
